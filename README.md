@@ -1,91 +1,70 @@
-# claudette-egress：零成本把 Claude 的出口换成美国住宅
+# claudette-egress：用便宜的美国 VPS 加免费住宅出口跑 Claude
 
-> **免费**是这套方案的第一原则：住宅出口来自 [URnetwork](https://ur.io) 免费档的志愿者家宽，
-> 组网用开源的 [EasyTier](https://github.com/EasyTier/EasyTier)（免注册），代理内核是开源的
-> [sing-box](https://github.com/SagerNet/sing-box)，客户端是开源的 [claudette](https://github.com/oshinop/claudette)。
-> **不需要买 VPS、不需要买住宅代理、不需要注册任何组网平台。**
+做这件事需要一个能 ssh 的远端机器，通常就是一台美国 VPS。我这台是 netcup 的 ARM 机器，
+价格很低，跑 claude 足够了。真正花钱的只有这台 VPS；住宅出口用 URnetwork 免费档，
+组网用 EasyTier，代理内核用 sing-box，客户端用 claudette，这几样都不需要付费，
+也不用另外买住宅代理或 VPN 订阅。
 
-## 效果预览
+## 效果
 
-在 claudette 托管浏览器里打开 [ipqc.cc/claude](https://ipqc.cc/claude) 的 Claude 出口体检：
-**100 分 · 环境自然**（美国运营商网段出口、双 ISP 已核实、4/4 域名可达、IP 纯净度 96、
-核心域名出口一致、本机无泄露）。
+在 claudette 的托管浏览器里打开 ipqc.cc/claude 做一次出口体检，结果是 100 分，
+显示“环境自然”：美国运营商网段出口，双 ISP 已核实，四个核心域名都能通，
+IP 纯净度 96，网页和终端出口一致，没有检测到泄露。
 
 ![IPQC Claude 出口体检 100 分](https://i-01.eu.org/55015412-d88a-48a3-ab3b-55b3b208e2b5.avif)
 
-> 截图来源 <https://ipqc.cc/claude>（第三方只读诊断工具，与 Anthropic 无关联；分数只反映当前
-> 网络与浏览器环境层面，不代表账号层结果）。
+截图来自 https://ipqc.cc/claude 。它是第三方的只读诊断工具，和 Anthropic 没有关系，
+分数只说明当前网络和浏览器这一层的情况。
 
----
+## 要做的事
 
-## 摘要
+claudette 把 Claude Code 放在远端机器跑，本地的文件通过 sshfs 挂过去，
+本地的浏览器则通过 `ssh -D` 的 SOCKS5 隧道借远端机器出网，实现细节在 viahost 里。
+这样有两个结果：浏览器看起来站在远端机器那个位置，Claude 自己的 API 请求也从远端发出。
 
-注册/登录 Claude 时，出口 IP 的网络类型比“是不是美国”更重要：机房段即使国家正确，也更容易
-触发验证与风控；而真正能过风控的是**家宽运营商出口**。
+如果远端是机房 IP，注册 Claude 时就同时撞在机房段的风控上。要改掉这件事，
+得让 claude 进程和 sshd 转发的浏览器流量都从住宅出口走，同时不能碰管理用的 ssh 和组网，
+否则一次误操作就能把机器锁在外面。
 
-本项目的做法是：把 claude 和 claudette 的托管浏览器放进远端机器上一个**隔离的 network namespace**，
-让这个 namespace 的 `claude` 进程与 `sshd` 转发的浏览器流量**一律经免费的 URnetwork 志愿者家宽出口**出网；
-宿主机的组网、sshd 与默认路由完全不动，出任何问题都不会把机器锁死。
-再配一个每 5 分钟巡检的 **janitor**，自动回收已死的 FUSE 挂载和会话残留，避免 `ls` 被死挂载卡死。
+## 思路
 
----
+远端新建一个独立的 network namespace，把需要走住宅的东西全放进去：一个 veth 对、
+一个 sing-box 的 TUN、一个只在这个 namespace 内监听的 sshd。宿主机只加几条 DNAT 和 NAT 规则，
+把 mesh 地址上的一个端口转到 namespace 里的 22。宿主自己的 sshd、组网接口和默认路由都不变。
 
-## 1. 项目背景
+这样做的好处是失败范围小。sing-box 挂了、规则残留了，影响的只是住宅会话，
+`ip netns del` 就能回滚，管理通道照旧。
 
-claudette 让 Claude Code 跑在远端机器上，同时把**本地文件**通过 sshfs 挂到远端、把**浏览器**
-通过 `ssh -D` 的 SOCKS5 隧道借道远端出网（见 [viahost](https://github.com/oshinop/viahost)）。这带来两个现象：
-
-1. **浏览器出口 = 远端机器的出口**：`ssh -D` 的连接由远端的 `sshd` 进程发起，浏览器看起来就站在远端那台机器上。
-2. **Claude 自身流量 = 远端机器的出口**：bwrap 沙箱里的 `claude` 进程直接连 Anthropic API。
-
-如果远端是机房 IP，那么“注册 Claude”这个动作就会同时暴露在机房段风控下。要改变它，
-就必须让**这两股流量**都从住宅出口出去，而且不能把管理通道（ssh / mesh 组网）一起带下水。
-
----
-
-## 2. 设计目标
-
-| 目标 | 做法 | 成本 |
-|---|---|---|
-| 出口必须是**真住宅** | URnetwork 免费档志愿者家宽，四门信誉交叉筛选 | 0 |
-| **免费且免注册**的组网 | EasyTier（自建 `network_name` + `network_secret`） | 0 |
-| 不锁死管理通道 | 独立 netns，宿主路由/sshd/mesh 完全不动 | 0 |
-| 可验证 | `verify.sh` + [ipqc.cc/claude](https://ipqc.cc/claude) 双端核对 | 0 |
-| 自愈 | systemd user unit + 5 分钟 janitor | 0 |
-
----
-
-## 3. 架构
+## 架构
 
 ```mermaid
 flowchart TB
   subgraph LAPTOP["笔记本"]
-    CL["claudette / claude 会话"]
+    CL["claudette 会话"]
     BR["托管浏览器 Camoufox"]
   end
 
-  subgraph NODE["远端节点（美国机房或任意可 ssh 的机器）"]
-    direction TB
-    SSHD["宿主 sshd :22<br/>管理通道（不受影响）"]
-    ET["EasyTier mesh 接口 et0<br/>免注册组网"]
-    subgraph NS["隔离命名空间 claude-ns（唯一走住宅的地方）"]
-      DNAT["宿主 DNAT：mesh地址:2222 → 10.200.0.2:22"]
-      SSHD2["ns 内 sshd :22"]
-      CLAUDE["claude（bwrap 沙箱）"]
-      SB["sing-box TUN 172.19.0.1/30<br/>final = 住宅代理，DoH 也走它"]
+  subgraph NODE["美国 VPS"]
+    SSHD["宿主 sshd :22"]
+    ET["EasyTier 接口 et0"]
+    subgraph NS["命名空间 claude-ns"]
+      DNAT["宿主 DNAT：mesh 地址:2222 → 10.200.0.2:22"]
+      SSHD2["namespace 内 sshd :22"]
+      CLAUDE["claude 进程（bwrap 沙箱）"]
+      SB["sing-box TUN 172.19.0.1/30"]
     end
   end
 
-  subgraph FREE["免费住宅出口层"]
-    URN["URnetwork 免费档<br/>HTTPS 代理（子域名令牌）"]
-    EXIT["美国真家宽出口<br/>CenturyLink · 双 ISP 已核实"]
+  subgraph FREE["免费住宅出口"]
+    URN["URnetwork 免费档 HTTPS 代理"]
+    EXIT["美国运营商家宽出口"]
   end
 
-  CL -->|"ssh claude-us<br/>mesh地址:2222"| DNAT
+  CL -->|"ssh claude-us:2222"| DNAT
   BR -->|"ssh -D SOCKS5"| DNAT
   DNAT --> SSHD2
   SSHD2 --> CLAUDE
-  SSHD2 -->|"浏览器转发连接"| SB
+  SSHD2 -->|"浏览器转发的连接"| SB
   CLAUDE -->|"API / OAuth"| SB
   SB -->|"HTTPS CONNECT"| URN
   URN --> EXIT
@@ -94,76 +73,69 @@ flowchart TB
   ET --> SSHD
 ```
 
-**为什么用 netns 而不是全机代理？** 全机 TUN 一旦异常（被 kill、规则残留）会把管理 ssh / mesh
-一起掐掉，机器直接失联。独立命名空间里只有 veth + sing-box + sshd：出错只影响住宅会话，
-`ip netns del` 一秒回滚。详见 [docs/architecture.md](docs/architecture.md)。
-
----
-
-## 4. 访问时序
+## 一次会话里流量怎么走
 
 ```mermaid
 sequenceDiagram
-  participant U as 用户 / 浏览器
-  participant C as claudette（笔记本）
+  participant U as 用户和浏览器
+  participant C as claudette
   participant Q as 宿主 DNAT
-  participant S as ns 内 sshd
-  participant X as claude（沙箱）
+  participant S as namespace 内 sshd
+  participant X as claude
   participant T as sing-box TUN
-  participant P as URnetwork 免费住宅出口
+  participant P as URnetwork 住宅出口
 
-  U->>C: n1c（=claudette）
+  U->>C: 运行 n1c
   C->>Q: ssh claude-us:2222
-  Q->>S: DNAT → 10.200.0.2:22
-  S->>X: bwrap 内启动 claude
-  X->>T: HTTPS api.anthropic.com
-  T->>P: HTTP CONNECT（TLS 子域名令牌）
-  P-->>X: 住宅 IP 出口
-  U->>C: n1c +browser
-  C->>S: ssh -D SOCKS5
-  S->>T: 浏览器转发的目标连接
+  Q->>S: DNAT 到 10.200.0.2:22
+  S->>X: 在 bwrap 里启动 claude
+  X->>T: 访问 api.anthropic.com
+  T->>P: HTTP CONNECT
+  P-->>X: 从住宅 IP 出去
+  U->>C: 运行 n1c +browser
+  C->>S: ssh -D 建立 SOCKS5
+  S->>T: 转发浏览器的目标连接
   T->>P: 同上
-  P-->>U: ipqc.cc/claude = 100 分
+  P-->>U: 打开 ipqc 显示 100 分
 ```
 
----
+## 找住宅出口
 
-## 5. 住宅出口怎么找（同样全部免费）
+URnetwork 免费档的出口来自志愿者家宽，一个账号同时只有一条活出口。筛选的流程是：
+按城市枚举候选，逐个过几道信誉检查，过关的再做稳定性复测和测速，最后绑死一条。
 
 ```mermaid
 flowchart LR
-  A["枚举候选<br/>按城市 find-providers2"] --> B{"四门信誉"}
-  B -->|"ip-api: hosting/proxy"| B1["淘汰机房"]
-  B -->|"Scamalytics 欺诈分"| B2["≤10"]
-  B -->|"IPPure 实测"| B3["fraudScore ≤10<br/>且 isResidential=true"]
-  B1 --> X["丢弃"]
-  B2 --> C["3 次 + 间隔 180s 再 3 次<br/>同 IP 才绑定"]
+  A["按城市枚举候选"] --> B{"信誉检查"}
+  B -->|"ip-api 的 hosting 和 proxy"| B1["机房段，丢弃"]
+  B -->|"Scamalytics 欺诈分"| B2["要求 10 分以内"]
+  B -->|"IPPure 实测"| B3["要求低分且 isResidential 为真"]
+  B1 --> X["跳过"]
+  B2 --> C["三次复测，隔 180 秒再测三次"]
   B3 --> C
-  C --> D["25MB 测速 + 绑定<br/>写 exit-winner.conf"]
-  D --> E["sing-box 配置<br/>make-singbox-config.py"]
+  C --> D["25MB 测速后绑定，写进 exit-winner.conf"]
+  D --> E["用脚本生成 sing-box 配置"]
 ```
 
-关键经验：**ip-api 的 `hosting=false` 会被骗**。实测里两个候选 ip-api 说不是机房、Scamalytics
-0 分，但 IPPure 给出 `isResidential=false`（欺诈 42 / 88）且 rDNS 是 VPS 客户段；
-只有同时满足 IPPure `isResidential=true` 且低分的家宽运营商出口才保留。
-完整流程见 [docs/hunting-residential-exit.md](docs/hunting-residential-exit.md)。
+有个坑值得写出来：ip-api 说 hosting 为 false 不等于这个 IP 真干净。实测里有两个候选
+ip-api 判不是机房，Scamalytics 也是 0 分，但 IPPure 的 isResidential 是 false，
+欺诈分 42 和 88，反解域名还是 VPS 客户段。真正留下来的是运营商家宽出口。
 
----
+筛选和绑定的脚本都在 scripts 目录，流程细节写在 docs/hunting-residential-exit.md。
 
-## 6. 一步步配置
+## 一步步配置
 
-> 两个仓库：本仓库（公开，脚本/文档）与同名后缀 `.conf` 的**私有配置仓库**（IP、令牌、ssh 别名）。
-> 第一步先确认手里有私有 conf：`egress.conf` / `exit-winner.conf` / `ur-credentials.conf`。
+下面按顺序做完就行，每一步都可以单独验证。
 
-### 第 1 步：准备节点与组网
+### 第 1 步 准备 VPS 和组网
 
-远端节点可以是任意能 ssh 的美国机器。用 EasyTier 免注册组网（双向 ssh）：
+VPS 要能被你 ssh 到，系统随意。组网用 EasyTier，它不需要注册，两边写同一个网络名和密钥就行。
+配置文件放 `/etc/easytier/config.toml`，防火墙放行 11010 的 tcp 和 udp，以及 11012 的 udp。
+两端各加一条 ssh 别名，服务器和本机就能互相 ssh 了。细节在 docs/easytier-mesh.md。
 
-- 安装 EasyTier，写 `/etc/easytier/config.toml`（`network_name` + `network_secret` + 一个可达 peer）；
-- 防火墙放行 `11010/tcp+udp`、`11012/udp`；
-- 两端各加一条 ssh 配置即可互相 ssh。详见 [docs/easytier-mesh.md](docs/easytier-mesh.md)。
+### 第 2 步 放代码和私有配置
 
-### 第 2 步：部署脚本与私有配置
+公开仓库放脚本和文档，私有仓库放 IP、令牌和 ssh 别名。
 
 ```sh
 git clone https://github.com/3tieto/claudette-egress /opt/claudette-proxy
@@ -173,17 +145,20 @@ cp /opt/claudette-proxy/conf-repo/conf/*.conf /opt/claudette-proxy/conf/
 chmod 600 /opt/claudette-proxy/conf/*.conf
 ```
 
-### 第 3 步：装 sing-box 并生成配置
+### 第 3 步 装 sing-box 并生成配置
+
+把 sing-box 的官方二进制放到 `/opt/claudette-proxy/bin`，然后跑一次生成脚本。
 
 ```sh
-mkdir -p /opt/claudette-proxy/bin    # 放官方 sing-box 二进制
 python3 /opt/claudette-proxy/make-singbox-config.py
 ```
 
-生成器从 `conf/exit-winner.conf` 读取出口信息，输出 `sing-box.json`：TUN + `auto_route`，
-`final = ur`（HTTPS 住宅代理），内网段走 direct，DNS 用 `ipv4_only` 经出口做 DoH。
+脚本读 `conf/exit-winner.conf` 里的出口信息，生成 `sing-box.json`。配置里 TUN 开了
+auto_route，默认出站是住宅代理，内网网段直接走，DNS 只解析 IPv4 并且也经出口做 DoH。
 
-### 第 4 步：起服务（开机自启）
+### 第 4 步 起服务
+
+四个服务都用 root 的 systemd user unit，加上 linger 就能开机自启。
 
 ```sh
 cp /opt/claudette-proxy/units/*.service /opt/claudette-proxy/units/*.timer ~/.config/systemd/user/
@@ -192,111 +167,107 @@ systemctl --user enable --now claude-egress-netns claude-egress-singbox claude-e
 loginctl enable-linger root
 ```
 
-四个服务：`netns`（veth/DNAT/NAT）、`singbox`（TUN）、`sshd`（ns 内 22）、`janitor`（5 分钟清理）。
+它们分别是：建命名空间和转发规则的 oneshot，跑 sing-box 的，跑 namespace 内 sshd 的，
+以及每五分钟清理一次的定时器。
 
-### 第 5 步：配置笔记本侧
+### 第 5 步 配置笔记本
 
-`~/.ssh/config`（或 `~/.ssh/ssh/` 下的独立文件）：
+在 `~/.ssh/config` 或者 `~/.ssh/ssh/` 下的单独文件里加一个别名。
 
 ```
 Host claude-us
   HostName <mesh 地址>
   Port <2222>
-  User <user>
-  IdentityFile ~/.ssh/<key>
+  User <用户名>
+  IdentityFile ~/.ssh/<密钥>
   IdentitiesOnly yes
 ```
 
-`~/.config/claudette/config.toml`：
+再改 `~/.config/claudette/config.toml`。
 
 ```toml
 host = "claude-us"
 browser = "managed"
 ```
 
-### 第 6 步：验证
+### 第 6 步 验证
 
 ```sh
-claude +doctor                        # 笔记本侧：ssh/远端/浏览器 全绿
-/opt/claudette-proxy/verify.sh        # 节点侧：ns 出口 = 住宅 IP，宿主出口未变
+claude +doctor
+/opt/claudette-proxy/verify.sh
 ```
 
-会话里 `curl -s https://api.ipify.org` 应等于私有 conf 的 `EXIT_IP`；
-浏览器打开 <https://ipqc.cc/claude> 应看到 100 分（见图）。
+第一句在笔记本上跑，检查 ssh、远端和浏览器是否都正常。第二句在 VPS 上跑，
+看 namespace 的出口是否等于私有配置里的 EXIT_IP，宿主机自己的出口有没有变。
+会话里执行 `curl -s https://api.ipify.org` 也能核对一次，浏览器打开 ipqc 那个页面就是图里的分数。
 
-### 第 7 步：日常使用
+### 第 7 步 日常使用
 
 ```sh
-claude                     # 出口 = 住宅
-claude +browser <url>      # 托管浏览器，同出口
+claude
+claude +browser https://claude.ai
 ```
 
-切回普通线路：`CLAUDETTE_HOST=<原别名> claude`。
+想走回机房线路，把 host 改回原来的别名，或者用 `CLAUDETTE_HOST=<原别名> claude` 临时切换。
 
----
+## 清理和自愈
 
-## 7. 自愈与死挂载清理
+之前的故障是 `ls` 卡死，按 Ctrl-C 也没用，ps 里一堆 D 状态进程。查下来是 claudette 挂的
+sshfs 挂载点已经死了：claude 退出之后 helper 和 sshfs 还在，FUSE 请求没人应答，
+`ls --color` 一 stat 挂载点就卡在 fuse_do_getattr 里。
 
-**症状**：`ls` 卡死、Ctrl-C 无效、一堆 `D` 状态进程。
-
-**根因（读 claudette 源码）**：远端挂载是 `claudette __helper sftp | sshfs -f ... <mnt>`；
-claude 退出后 helper 本该退出、sshfs 读 EOF 退出、watchdog 惰性卸载。故障时 sshfs 仍活着但请求无人应答，
-挂载点留在 `/proc/mounts`，`ls --color` 一 stat 就卡在 `fuse_do_getattr`。
+所以写了个 janitor 定时器，五分钟看一次挂载点。判定用了三条，都不需要去 stat 挂载点本身：
+没有 sshfs 进程的，stdio 管道没有对端进程的，FUSE 队列的 waiting 连续两次大于零的。
+判死之后先写 abort 把卡住的进程放出来，再惰性卸载，最后清掉残留的 sshfs 和 helper。
+顺手还会删掉没有进程引用的 /tmp/claudette-* 文件和空的挂载点目录。
 
 ```mermaid
 flowchart LR
-  J["janitor.py 每 5 分钟"] --> F{"fuse.sshfs 挂载点"}
-  F -->|"无 sshfs 进程"| D["判死"]
-  F -->|"stdio 管道无对端"| D
-  F -->|"FUSE waiting>0 持续≥60s"| D
-  D --> A["写 abort 释放 D 进程"]
-  A --> M["fusermount -u -z 惰性卸载"]
-  M --> K["清理残留 sshfs/helper"]
-  J --> G["清理无进程引用的 /tmp/claudette-* 与空挂载点"]
-  J --> H["兜底清掉 sing-box 误写到宿主链路的 DNS"]
+  J["janitor.py 每五分钟"] --> F{"fuse.sshfs 挂载点"}
+  F -->|"没有 sshfs 进程"| D["判死"]
+  F -->|"管道没有对端"| D
+  F -->|"FUSE waiting 持续大于 0"| D
+  D --> A["写 abort"]
+  A --> M["惰性卸载"]
+  M --> K["清掉残留进程"]
+  J --> G["清理 /tmp 会话残留和空目录"]
+  J --> H["兜底清理被写错的宿主 DNS"]
 ```
 
-**永远不 stat 挂载点**，所以 janitor 自己不会踩坑。详见 [docs/janitor.md](docs/janitor.md)。
+另外两个坑也修了。namespace 里 glibc 会去问 127.0.0.53，那里没人听，解析就卡住，
+所以用一个包装脚本在 namespace 里换掉 nsswitch.conf。sing-box 还会经 systemd-resolved
+的 D-Bus 按自己的 ifindex 设置链路 DNS，而 ifindex 在命名空间里是各自计数的，
+会误伤宿主机某条链路，把宿主 DNS 弄坏，所以 sing-box 启动后跑一次清理脚本，janitor 再兜一次。
 
-踩过的另外两个坑（已修）：
+## 实测
 
-- 命名空间内 glibc 的 `nss-resolve` 会卡 127.0.0.53 → `ns-exec.sh` bind 专用 `nsswitch.conf`；
-- sing-box 经 systemd-resolved 的 D-Bus 按 ifindex 设置链路 DNS，而 ifindex 是 per-netns 的，
-  会误伤宿主链路 → `fix-host-dns.sh` 挂在 sing-box 的 `ExecStartPost`，janitor 再兜底。
+出口是美国运营商网段，双 ISP 已核实。ipqc 的环境分 100，IP 纯净度 96，四个核心域名都通，
+网页和终端出口一致。绑定之后做了三次复测，隔 180 秒再测三次，IP 没变。除了那台 netcup 的 VPS，
+这套方案没有别的费用。
 
----
+## 局限
 
-## 8. 实测
+志愿者家宽会掉线，掉了就按前面的流程重筛一遍，脚本会先清掉旧出口再绑新的。
+分数只反映网络和浏览器这一层，注册时该要手机验证还是会要，账号层面的风控和网络配置无关。
+这套东西请只用在你自己账号和你自己的网络上，并遵守目标服务的条款。
 
-| 项目 | 结果 |
-|---|---|
-| 出口类型 | 美国运营商网段，双 ISP 已核实 |
-| IPQC Claude 环境分 | **100 / 100（环境自然）** |
-| IP 纯净度 | 96 · 极度纯净 |
-| 核心域名连通 | 4 / 4 |
-| 网页与终端出口一致 | 一致，无跨界泄露 |
-| 稳定性 | 绑定后 3 次 + 间隔 180s 再 3 次，同 IP |
-| 成本 | **0 元** |
+## 参考
 
----
+claudette：https://github.com/oshinop/claudette
 
-## 9. 局限
+viahost：https://github.com/oshinop/viahost
 
-- 志愿者家宽会掉线；掉了按第 6 步/文档重跑筛选流程（脚本会先清旧出口再绑新出口）。
-- 分数只反映当前网络与浏览器环境；注册仍可能触发手机验证或账号层风控，这不是网络配置能保证的。
-- 请只用于你自己的账号、设备与网络，遵守目标服务的条款。
+住宅出口的方法论和筛选脚本：https://github.com/Jonnyhlkw/free-home-line
 
----
+URnetwork：https://ur.io ，接口在 https://api.bringyour.com
 
-## 10. 参考
+sing-box：https://github.com/SagerNet/sing-box
 
-- claudette：<https://github.com/oshinop/claudette>
-- viahost（浏览器隧道实现）：<https://github.com/oshinop/viahost>
-- 住宅出口方法论与筛选脚本：<https://github.com/Jonnyhlkw/free-home-line>
-- URnetwork：<https://ur.io> ｜ 接口 <https://api.bringyour.com>
-- sing-box：<https://github.com/SagerNet/sing-box>
-- EasyTier：<https://github.com/EasyTier/EasyTier>
-- IP 体检：<https://ipqc.cc/claude>
-- 信誉查询：<http://ip-api.com> ｜ <https://www.ip2location.io> ｜ <https://scamalytics.com> ｜ <https://my.ippure.com>
-- 详细文档：[架构](docs/architecture.md) · [出口筛选](docs/hunting-residential-exit.md) ·
-  [操作手册](docs/operations.md) · [EasyTier 组网](docs/easytier-mesh.md) · [janitor](docs/janitor.md)
+EasyTier：https://github.com/EasyTier/EasyTier
+
+IP 体检：https://ipqc.cc/claude
+
+信誉查询：https://ip-api.com 、https://www.ip2location.io 、https://scamalytics.com 、https://my.ippure.com
+
+详细文档：docs/architecture.md 、docs/hunting-residential-exit.md 、docs/operations.md 、
+docs/easytier-mesh.md 、docs/janitor.md
