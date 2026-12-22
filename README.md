@@ -183,7 +183,7 @@ python3 /opt/claudette-proxy/make-singbox-config.py
 生成器从 `conf/exit-winner.conf` 读取出口信息，输出 `sing-box.json`：TUN + `auto_route`，
 `final = ur`（HTTPS 住宅代理），内网段走 direct，DNS 用 `ipv4_only` 经出口做 DoH。
 
-### 第 4 步：起服务（systemd user unit，开机自启）
+### 第 4 步：起服务（开机自启）
 
 ```sh
 cp /opt/claudette-proxy/units/*.service /opt/claudette-proxy/units/*.timer ~/.config/systemd/user/
