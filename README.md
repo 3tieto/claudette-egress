@@ -9,13 +9,13 @@
 
 ## 效果
 
-在 claudette 的托管浏览器里打开 ipqc.cc/claude 体检，结果 100 分，评语写着“环境自然”。
+在 claudette 的托管浏览器里打开 [ipqc.cc/claude](https://ipqc.cc/claude) 体检，结果 100 分，评语写着“环境自然”。
 
 出口落在美国运营商的网段，四个核心域名都通，IP 纯净度 96。网页和终端的出口一致，没测到泄露。
 
 ![IPQC Claude 出口体检 100 分](https://i-01.eu.org/55015412-d88a-48a3-ab3b-55b3b208e2b5.avif)
 
-截图来自 https://ipqc.cc/claude。这是第三方的只读诊断工具，跟 Anthropic 没有关系。
+截图来自 [ipqc.cc/claude](https://ipqc.cc/claude)。这是第三方的只读诊断工具，跟 Anthropic 没有关系。
 分数只说明网络和浏览器这一层的情况。
 
 ## 要做的事
@@ -211,7 +211,7 @@ claude +doctor
 前一条在笔记本上跑，看 ssh、远端和浏览器正不正常。后一条在 VPS 上跑，看 namespace
 的出口等不等于私有配置里的 EXIT_IP，宿主自己的出口有没有变。
 
-会话里跑 `curl -s https://api.ipify.org` 也能核对一次。浏览器打开 ipqc 那个页面，
+会话里跑 `curl -s https://api.ipify.org` 也能核对一次。浏览器打开 [ipqc 那个页面](https://ipqc.cc/claude)，
 分数就是上面那张图。
 
 ### 第 7 步 日常使用
@@ -291,7 +291,7 @@ sing-box：https://github.com/SagerNet/sing-box
 
 EasyTier：https://github.com/EasyTier/EasyTier
 
-IP 体检：https://ipqc.cc/claude
+IP 体检：[ipqc.cc/claude](https://ipqc.cc/claude)
 
 信誉查询：https://ip-api.com 、https://www.ip2location.io 、https://scamalytics.com 、https://my.ippure.com
 
