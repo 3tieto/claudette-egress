@@ -1,0 +1,14 @@
+[Unit]
+Description=sing-box TUN in claude-ns -> URnetwork US residential exit
+After=claude-egress-netns.service
+Requires=claude-egress-netns.service
+
+[Service]
+ExecStart=/run/current-system/sw/bin/ip netns exec claude-ns /opt/claudette-proxy/bin/sing-box run -c /opt/claudette-proxy/sing-box.json
+Restart=always
+RestartSec=3
+ExecStartPost=/opt/claudette-proxy/fix-host-dns.sh
+StandardOutput=append:/opt/claudette-proxy/sing-box.out
+
+[Install]
+WantedBy=default.target

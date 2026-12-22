@@ -1,0 +1,11 @@
+[Unit]
+Description=claude residential egress: isolated netns + NAT/DNAT
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/claudette-proxy/setup-ns.sh
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Reap dead sshfs/claudette mounts and leftovers (prevents ls hanging on dead FUSE)
+After=claude-egress-netns.service
+
+[Service]
+Type=oneshot
+ExecStart=/run/current-system/sw/bin/python3 /opt/claudette-proxy/janitor.py
+TimeoutStartSec=120

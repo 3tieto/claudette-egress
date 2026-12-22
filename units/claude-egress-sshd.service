@@ -1,0 +1,13 @@
+[Unit]
+Description=sshd inside claude-ns (claudette sessions exit via residential proxy)
+After=claude-egress-netns.service
+Requires=claude-egress-netns.service
+
+[Service]
+ExecStart=/opt/claudette-proxy/ns-exec.sh claude-ns /run/current-system/sw/bin/sshd -D -e -p 22
+Restart=always
+RestartSec=3
+StandardOutput=append:/opt/claudette-proxy/ns-sshd.log
+
+[Install]
+WantedBy=default.target

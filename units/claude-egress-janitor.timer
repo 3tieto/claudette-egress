@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the claudette janitor every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=claude-egress-janitor.service
+
+[Install]
+WantedBy=timers.target
